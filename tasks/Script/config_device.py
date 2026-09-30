@@ -68,6 +68,11 @@ class Device(BaseModel):
     emulatorinfo_type: EmulatorInfoType = Field(default=EmulatorInfoType.AUTO, description='emulatorinfo_type_help')
     emulatorinfo_name: str = Field(default='', description='emulatorinfo_name_help')
     emulatorinfo_path: str = Field(default='', description='emulatorinfo_path_help')
+
+    # 桌面客户端自动启动用：游戏安装目录（含 bin\onmyoji.exe 或 Launch.exe 的根目录），
+    # 留空时按 %ProgramFiles%\Onmyoji 与注册表 InstallLocation 自动发现；仅桌面模式使用
+    desktop_game_path: str = Field(default='',
+                                   description='desktop_game_path_help')
     # 举例, E:\ProgramFiles\MuMuPlayer-12.0\shell\MuMuPlayer.exe
     # 模拟器启动时最小化
     emulator_window_minimize: bool = Field(default=False, description='模拟器静默启动并最小化')
