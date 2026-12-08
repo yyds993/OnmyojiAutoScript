@@ -62,10 +62,10 @@ class ExplorationAssets:
 	I_E_EXPLORATION_OPEN = RuleImage(roi_front=(1091,591,82,66), roi_back=(867,538,339,165), threshold=0.8, method="Template matching", file="./tasks/Exploration/res/res_e_exploration_open.png")
 	# 探索按钮
 	I_E_EXPLORATION_CLICK = RuleImage(roi_front=(1090,599,80,47), roi_back=(867,541,337,157), threshold=0.8, method="Template matching", file="./tasks/Exploration/res/res_e_exploration_click.png")
-	# 自动轮换开着
-	I_E_AUTO_ROTATE_ON = RuleImage(roi_front=(104,649,153,44), roi_back=(104,649,153,44), threshold=0.9, method="Template matching", file="./tasks/Exploration/res/res_e_auto_rotate_on.png")
-	# 自动轮换关闭
-	I_E_AUTO_ROTATE_OFF = RuleImage(roi_front=(108,650,150,46), roi_back=(108,650,150,46), threshold=0.85, method="Template matching", file="./tasks/Exploration/res/res_e_auto_rotate_off.png")
+	# 自动轮换开着（多尺度：适配探索界面轻微缩放，避免 page_exp_main 识别不到而卡死）
+	I_E_AUTO_ROTATE_ON = RuleImage(roi_front=(104,649,153,44), roi_back=(98,643,165,54), threshold=0.8, method="Multi-scale template matching", file="./tasks/Exploration/res/res_e_auto_rotate_on.png")
+	# 自动轮换关闭（多尺度：适配探索界面轻微缩放，避免 page_exp_main 识别不到而卡死）
+	I_E_AUTO_ROTATE_OFF = RuleImage(roi_front=(108,650,150,46), roi_back=(102,644,162,54), threshold=0.75, method="Multi-scale template matching", file="./tasks/Exploration/res/res_e_auto_rotate_off.png")
 	# 成功打开设置
 	I_E_OPEN_SETTINGS = RuleImage(roi_front=(466,110,170,50), roi_back=(466,110,170,50), threshold=0.8, method="Template matching", file="./tasks/Exploration/res/res_e_open_settings.png")
 	# 选择式神稀有度
@@ -78,8 +78,8 @@ class ExplorationAssets:
 	I_E_RATATE_EXSIT = RuleImage(roi_front=(561,578,33,35), roi_back=(163,574,970,46), threshold=0.8, method="Template matching", file="./tasks/Exploration/res/res_e_ratate_exsit.png")
 	# 确定按钮
 	I_E_SURE_BUTTON = RuleImage(roi_front=(1131,425,43,37), roi_back=(1077,367,165,152), threshold=0.65, method="Template matching", file="./tasks/Exploration/res/res_e_sure_button.png")
-	# 设置按钮
-	I_E_SETTINGS_BUTTON = RuleImage(roi_front=(37,692,53,26), roi_back=(37,692,53,26), threshold=0.8, method="Template matching", file="./tasks/Exploration/res/res_e_settings_button.png")
+	# 设置按钮（多尺度：适配探索界面轻微缩放，避免 page_exp_main 识别不到而卡死）
+	I_E_SETTINGS_BUTTON = RuleImage(roi_front=(37,692,53,26), roi_back=(31,686,65,36), threshold=0.72, method="Multi-scale template matching", file="./tasks/Exploration/res/res_e_settings_button.png")
 	# 普通怪
 	I_NORMAL_BATTLE_BUTTON = RuleImage(roi_front=(636,263,42,39), roi_back=(0,0,1279,719), threshold=0.8, method="Template matching", file="./tasks/Exploration/res/res_normal_battle_button.png")
 	# boss
