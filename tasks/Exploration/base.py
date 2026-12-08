@@ -15,6 +15,7 @@ from tasks.Component.ReplaceShikigami.replace_shikigami import ReplaceShikigami
 from tasks.Exploration.assets import ExplorationAssets
 from tasks.Exploration.config import ChooseRarity, UpType, ExplorationLevel, AutoRotate, UserStatus, Exploration
 from tasks.Component.GeneralBattle.general_battle import GeneralBattle, ExitMatcher, BattleContext, BattleAction
+from tasks.Component.GeneralBattle.assets import GeneralBattleAssets
 from tasks.GameUi.game_ui import GameUi
 from tasks.Utils.config_enum import ShikigamiClass
 import tasks.Exploration.page as pages
@@ -31,6 +32,79 @@ class BaseExploration(GameUi, GeneralBattle, GeneralRoom, GeneralInvite, Replace
     user_status: UserStatus = UserStatus.ALONE
     wait_start_time: datetime = datetime.now()
     pre_page: pages.Page = None
+
+    def click_fire(self):
+        """探索专用：点击“挑战”并等待切回探索地图。
+
+        通用实现点完挑战后只在 while 里等 is_in_room()（旧房间表情按钮），
+        但新版探索点完挑战直接回探索地图，表情模板恒不匹配 → 空转到 60s stuck。
+        这里用探索地图设置按钮作为已开战判定（实测房间 0.12 / 地图 0.89），
+        并加超时兜底。
+        """
+        started = False
+        timeout = Timer(20).start()
+        while True:
+            self.screenshot()
+            # 只有点过挑战之后才用探索地图标识判定，避免组队房间误判
+            if started and self.appear(self.I_E_SETTINGS_BUTTON):
+                logger.info('Exploration map appeared after challenge, start finding monsters')
+                return True
+            if timeout.reached():
+                logger.warning('Wait exploration map after challenge timeout, back to main loop')
+                return False
+            if not self.is_in_room(False):
+                break
+            if not started and not self._cooperation_rooms_ready():
+                return False
+            if self.appear_then_click(self.I_FIRE, interval=1):
+                started = True
+                continue
+            if self.appear_then_click(self.I_FIRE_SEA, interval=1):
+                started = True
+                continue
+        return started
+
+    def check_then_accept(self) -> bool:
+        """探索专用：队员接受邀请，兼容新版组队直接回探索地图。
+
+        通用实现点完接受后只在 while 里等 is_in_room()（旧房间表情按钮），
+        但新版探索接受后直接回探索地图，表情模板恒不匹配 → 空转到 60s stuck。
+        这里增加“探索地图设置按钮”作为已加入判定（实测房间 0.12 / 地图 0.89），
+        并加超时兜底。
+        """
+        if not self.appear_accept():
+            return False
+        logger.info('Click accept')
+        clicked = False
+        timeout = Timer(20).start()
+        while True:
+            self.screenshot()
+            if self.is_in_room():
+                return True
+            # 只有点过接受后才用探索地图标识判定，避免邀请弹窗期误判
+            if clicked and self.appear(self.I_E_SETTINGS_BUTTON):
+                logger.info('Exploration map appeared after accept, treat as joined')
+                return True
+            if timeout.reached():
+                logger.warning('Wait room after accept timeout, back to exploration main loop')
+                return False
+            # 被秒开
+            # https://github.com/runhey/OnmyojiAutoScript/issues/230
+            if self.appear(GeneralBattleAssets.I_EXIT):
+                return False
+            if self.appear_then_click(self.I_I_NO_DEFAULT, interval=1):
+                clicked = True
+                continue
+            if self.appear_then_click(self.I_GI_SURE, interval=1):
+                clicked = True
+                continue
+            if self.appear_then_click(self.I_I_ACCEPT_DEFAULT, interval=1):
+                clicked = True
+                continue
+            if self.appear_then_click(self.I_I_ACCEPT, interval=1) or \
+                    self.appear_then_click(self.I_I_ACCEPT_APPRENTICE, interval=1):
+                clicked = True
+                continue
 
     def _exit_matcher(self) -> ExitMatcher:
         return pages.any_of(self.I_E_SETTINGS_BUTTON, self.I_E_AUTO_ROTATE_ON, self.I_E_AUTO_ROTATE_OFF)
