@@ -32,6 +32,9 @@ class BaseExploration(GameUi, GeneralBattle, GeneralRoom, GeneralInvite, Replace
     user_status: UserStatus = UserStatus.ALONE
     wait_start_time: datetime = datetime.now()
     pre_page: pages.Page = None
+    # 打开自动轮换的最后尝试时间：轮换开关有时点了不会切成 ON（准备页/狗粮已满等），
+    # 若每次看到 OFF 都进设置页并 return，主循环会永远走不到点怪。用作节流兜底。
+    rotate_retry_time: datetime = datetime.min
 
     def click_fire(self):
         """探索专用：点击“挑战”并等待切回探索地图。
@@ -149,6 +152,7 @@ class BaseExploration(GameUi, GeneralBattle, GeneralRoom, GeneralInvite, Replace
             self.close_buff()
         self.user_status = self._config.exploration_config.user_status
         self.wait_start_time = datetime.now()  # 重置等待时间
+        self.rotate_retry_time = datetime.min  # 重置轮换开启节流，每轮允许尝试一次
 
     def post_process(self):
         self.goto_page(pages.page_exploration)
@@ -400,6 +404,13 @@ class BaseExploration(GameUi, GeneralBattle, GeneralRoom, GeneralInvite, Replace
         match self._config.exploration_config.auto_rotate:
             case AutoRotate.yes:
                 if self.appear(self.I_E_AUTO_ROTATE_OFF):  # 轮换关闭/式神不够了则需要打开并添加式神
+                    # 轮换可能点了也切不成 ON（狗粮已满、准备页等），若每次看到 OFF 都进设置页并
+                    # return True，主循环会一直卡在 主界面->设置页->主界面，永远走不到点怪。
+                    # 加节流：两次尝试之间至少间隔 3 分钟，期间不再 return，让点怪流程继续。
+                    if datetime.now() - self.rotate_retry_time < timedelta(minutes=3):
+                        return False
+                    self.rotate_retry_time = datetime.now()
+                    logger.info('Auto rotate off, open settings to enable it (throttled 3min)')
                     self.click(self.C_CLICK_SETTINGS, interval=2)
                     return True
             case AutoRotate.no:  # 不是自动添加候补式神则关闭轮换
