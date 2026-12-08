@@ -413,6 +413,52 @@ class GeneralInvite(BaseTask, GeneralInviteAssets):
             return ''
         return str(text).replace(' ', '').replace('　', '').strip()
 
+    # Only confusions actually observed in OCR logs. Deliberately narrow:
+    # adding more groups increases the chance of selecting the wrong friend.
+    _OCR_CONFUSABLE_GROUPS = (
+        frozenset('九j'),
+        frozenset('寮蔡'),
+        frozenset('寮察'),
+        frozenset('跨路'),
+    )
+
+    @classmethod
+    def _names_loosely_equal(cls, target: str, ocr_text: str) -> bool:
+        """
+        Conservative OCR tolerance for friend names.
+
+        Accept only when the strings have the same length, are at least 3
+        characters, and differ at exactly one position by a known confusable
+        pair. Short names and multiple differences are rejected to avoid
+        selecting a different friend.
+        """
+        if len(target) != len(ocr_text) or len(target) < 3:
+            return False
+        diff = 0
+        for expected, actual in zip(target, ocr_text):
+            if expected == actual:
+                continue
+            if not any(expected in group and actual in group for group in cls._OCR_CONFUSABLE_GROUPS):
+                return False
+            diff += 1
+            if diff > 1:
+                return False
+        return diff == 1
+
+    @staticmethod
+    def _area_from_ocr_result(result, rule) -> tuple[int, int, int, int]:
+        box = result.box
+        rec_x = box[0, 0]
+        rec_y = box[0, 1]
+        rec_w = box[1, 0] - box[0, 0]
+        rec_h = box[2, 1] - box[0, 1]
+        return (
+            int(rec_x + rule.roi[0]),
+            int(rec_y + rule.roi[1]),
+            int(rec_w),
+            int(rec_h)
+        )
+
     def _find_exact_friend_area(self, rule, name: str) -> tuple[int, int, int, int] | None:
         target_name = self._normalize_friend_name_text(name)
         if not target_name:
@@ -422,24 +468,31 @@ class GeneralInvite(BaseTask, GeneralInviteAssets):
         if not boxed_results:
             return None
 
+        # Exact match always wins.
         for result in boxed_results:
             ocr_text = self._normalize_friend_name_text(result.ocr_text)
             if ocr_text != target_name:
                 continue
-            box = result.box
-            rec_x = box[0, 0]
-            rec_y = box[0, 1]
-            rec_w = box[1, 0] - box[0, 0]
-            rec_h = box[2, 1] - box[0, 1]
-            area = (
-                int(rec_x + rule.roi[0]),
-                int(rec_y + rule.roi[1]),
-                int(rec_w),
-                int(rec_h)
-            )
+            area = self._area_from_ocr_result(result, rule)
             logger.info(f'Exact match friend "{name}" in {rule.name} at {area}')
             return area
-        return None
+
+        # Fuzzy fallback requires a single unambiguous hit. If two names could
+        # both be the target, skip clicking instead of risking a wrong friend.
+        fuzzy_hits = [
+            result for result in boxed_results
+            if self._names_loosely_equal(target_name, self._normalize_friend_name_text(result.ocr_text))
+        ]
+        if not fuzzy_hits:
+            return None
+        if len(fuzzy_hits) > 1:
+            logger.warning(f'Ambiguous OCR match for friend "{name}", skip selecting')
+            return None
+
+        ocr_text = self._normalize_friend_name_text(fuzzy_hits[0].ocr_text)
+        area = self._area_from_ocr_result(fuzzy_hits[0], rule)
+        logger.warning(f'Fuzzy OCR match friend "{name}" as "{ocr_text}" in {rule.name} at {area}')
+        return area
 
     @staticmethod
     def _random_point_in_area(area: tuple[int, int, int, int]) -> tuple[int, int]:
