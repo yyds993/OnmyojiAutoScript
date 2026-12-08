@@ -55,6 +55,13 @@ class ScriptTask(BaseExploration):
                                             key="page_battle_team_exit->page_exp_entrance")
         while True:
             self.screenshot()
+            # 队员身份下先处理邀请弹窗：弹窗可能出现在庭院等未纳入
+            # exp_page_handle_dict 的页面，若等到页面分发才处理会被弹窗
+            # 挡住导航并卡死，也会让队长一直补邀、无法进入点怪流程。
+            if self.user_status == UserStatus.MEMBER and self.appear_accept():
+                if self.check_then_accept():
+                    self.device.stuck_record_clear()
+                continue
             current_page = self.get_current_page()
             if current_page is None:
                 time.sleep(0.5)
