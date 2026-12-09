@@ -40,9 +40,20 @@ class GeneralBuff(BaseTask, GeneralBuffAssets):
         :return:
         """
         logger.info('Close buff')
+        # 列表滚动后底部云朵模板可能识别不到，单靠 I_CLOUD 会误判面板已关闭。
+        # 用面板内任意一行图标作为兜底，确保面板真正关闭。
+        panel_assets = [
+            self.I_CLOUD,
+            self.I_AWAKE,
+            self.I_SOUL,
+            self.I_GOLD_50,
+            self.I_GOLD_100,
+            self.I_EXP_50,
+            self.I_EXP_100,
+        ]
         while 1:
             self.screenshot()
-            if not self.appear(self.I_CLOUD):
+            if not any(self.appear(asset) for asset in panel_assets):
                 break
             if self.appear_then_click(self.I_BUFF_1, interval=2):
                 continue

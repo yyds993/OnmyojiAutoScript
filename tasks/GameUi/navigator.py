@@ -713,6 +713,26 @@ class GameUi(ChessBattleNavigationMixin, BaseTask, GameUiAssets):
 
         self.maybe_screenshot(skip_first_screenshot)
         logger.warning("Try switch to a supported page")
+        # 增益面板不属于任何已注册页面，留在上面会让所有页面识别失败。
+        # 检测到面板内图标时先点左上角“加成”按钮把它关掉。
+        try:
+            from tasks.Component.GeneralBuff.assets import GeneralBuffAssets
+            panel_assets = [
+                GeneralBuffAssets.I_CLOUD,
+                GeneralBuffAssets.I_AWAKE,
+                GeneralBuffAssets.I_SOUL,
+                GeneralBuffAssets.I_GOLD_50,
+                GeneralBuffAssets.I_GOLD_100,
+                GeneralBuffAssets.I_EXP_50,
+                GeneralBuffAssets.I_EXP_100,
+            ]
+            if any(self.appear(asset) for asset in panel_assets) and \
+                    self.appear_then_click(GeneralBuffAssets.I_BUFF_1, interval=0):
+                self._record_unknown_close_event("BUFF_PANEL_CLOSE")
+                time.sleep(0.8)
+                return True
+        except Exception as e:
+            logger.warning(f'Buff panel close check failed: {e}')
         for action in [*self.navigator.local_unknown_closers, *self.DEFAULT_UNKNOWN_CLOSERS]:
             action_name = self._action_name(action)
             # 若最后3次执行的都是该动作，则跳过该动作尝试其他动作

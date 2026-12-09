@@ -81,12 +81,35 @@ class ScriptTask(GeneralBattle, GameUi, SwitchSoul, RealmRaidAssets):
         # 开始循环
         success = True
         last_battle = True  # 记录上一次战斗的结果
+        exit_four_done = False  # 当前这一页是否已经执行过“退四”
+        prev_record = None  # 上一次读到的攻破记录
         # 更改循环顺序
         while 1:
             self.screenshot()
             # 检查票数
             if not self.check_ticket(con.raid_config.number_base):
                 break
+            # 读取左下角“攻破记录”，用于判断打了几次以及页面是否已经刷新
+            self.screenshot()
+            record = self.O_RECORD.ocr(self.device.image)
+            if not isinstance(record, int) or record < 0 or record > 9:
+                record = prev_record
+            if prev_record is not None and prev_record > 0 and record == 0:
+                # 攻破记录从有到无，说明这一页已经刷新，重新允许“退四”
+                exit_four_done = False
+                logger.info('New realm raid page detected')
+            if record is not None:
+                prev_record = record
+            # 刷新 >> 打三次后刷新（3、6 次时刷新；9 次会由游戏自动刷新）
+            if con.raid_config.three_refresh and record in (3, 6):
+                logger.info(f'Three refresh, current record {record}')
+                if self.check_refresh():
+                    exit_four_done = False
+                    prev_record = 0
+                    continue
+                else:
+                    success = False
+                    break
             # ----------------------------------------开始进攻
             medal, index = self.find_one(False)
             if not medal and not index:
@@ -94,6 +117,8 @@ class ScriptTask(GeneralBattle, GameUi, SwitchSoul, RealmRaidAssets):
                 if con.raid_config.when_attack_fail == WhenAttackFail.CONTINUE:
                     logger.info('No one can attack and then refresh')
                     if self.check_refresh():
+                        exit_four_done = False
+                        prev_record = 0
                         continue
                     else:
                         success = False
@@ -102,29 +127,25 @@ class ScriptTask(GeneralBattle, GameUi, SwitchSoul, RealmRaidAssets):
                     logger.info('No one can attack, break')
                     success = False
                     break
-            # 判断是不是左上角第一个
+            # 判断是不是本轮的第一个目标
             lock_before = con.general_battle_config.lock_team_enable
             handled_first_target = False
-            if index == 1:
-                logger.info('Now is the first one')
-                if con.raid_config.exit_four:
-                    logger.info('Exit four enable')
-                    if not self.fire(index):
-                        # 没有成功进入战斗则重新检查票数和其他条件
-                        continue
-                    self.run_general_battle(config=self.build_quick_exit_config(con.general_battle_config))
-                    self.fire_again()
-                    self.run_general_battle(config=self.build_quick_exit_config(con.general_battle_config))
-                    self.fire_again()
-                    self.run_general_battle(config=self.build_quick_exit_config(con.general_battle_config))
-                    self.fire_again()
-                    self.run_general_battle(config=self.build_quick_exit_config(con.general_battle_config))
-                    self.fire_again()
-                    last_battle = self.run_general_battle(con.general_battle_config)
-                    handled_first_target = True
-            elif self.check_medal_is_frog(frog, medal, index):
+            is_frog_target = self.check_medal_is_frog(frog, medal, index)
+            if is_frog_target:
                 # 如果挑战的这只是呱太的话，就要把锁定改为不锁定
                 con.general_battle_config.lock_team_enable = False
+            if con.raid_config.exit_four and not exit_four_done and not is_frog_target:
+                logger.info(f'Exit four enable, first target is order {index}')
+                if not self.fire(index):
+                    # 没有成功进入战斗则重新检查票数和其他条件
+                    continue
+                for i in range(4):
+                    self.run_general_battle(config=self.build_quick_exit_config(con.general_battle_config))
+                    self.fire_again()
+                    logger.info(f'Exit four {i + 1}/4')
+                last_battle = self.run_general_battle(con.general_battle_config)
+                handled_first_target = True
+                exit_four_done = True
             if not handled_first_target:
                 if not self.fire(index):
                     # 没有成功进入战斗则重新检查票数和其他条件
@@ -136,18 +157,12 @@ class ScriptTask(GeneralBattle, GameUi, SwitchSoul, RealmRaidAssets):
             if self.reward_detect_click(False):
                 logger.info('Rewards of three wins')
                 continue
-            # 刷新 >> 如果勾选了三次刷新并且到达了三次，就刷新
-            if con.raid_config.three_refresh and self.appear(self.I_RR_THREE, threshold=0.8):
-                logger.info('Three refresh')
-                if self.check_refresh():
-                    continue
-                else:
-                    success = False
-                    break
             # 刷新 >> 如果上一轮的失败并且勾选了失败刷新，就刷新
             if not last_battle and con.raid_config.when_attack_fail == WhenAttackFail.REFRESH:
                 logger.info('Battle lost and then refresh')
                 if self.check_refresh():
+                    exit_four_done = False
+                    prev_record = 0
                     continue
                 else:
                     success = False

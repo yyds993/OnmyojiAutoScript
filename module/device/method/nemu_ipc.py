@@ -55,6 +55,15 @@ class CaptureStd:
         sys.stderr = os.fdopen(self.fderr, 'w')
 
     def __enter__(self):
+        # Spawned script processes may have no console (GUI / pythonw / hidden
+        # window), so sys.stdout and sys.stderr are None. Calling fileno() on
+        # None would raise AttributeError and hide the real NemuIpc error.
+        if sys.stdout is None or sys.stderr is None:
+            # Use separate file objects so stdout and stderr get distinct fds.
+            if sys.stdout is None:
+                sys.stdout = open(os.devnull, 'w')
+            if sys.stderr is None:
+                sys.stderr = open(os.devnull, 'w')
         self.fdout = sys.stdout.fileno()
         self.fderr = sys.stderr.fileno()
         self.reader_out, self.writer_out = os.pipe()
@@ -210,16 +219,33 @@ class NemuIpcImpl:
         self.instance_id: int = instance_id
         self.display_id: int = display_id
 
-        list_dll = [
+        # MuMuPlayer12 6.0+ moved the IPC sdk to <install root>/nx_main, and its
+        # nemu_connect() only accepts the install root, while emulatorinfo_path
+        # still points to <root>/nx_device/12.0/shell/MuMuNxDevice.exe.
+        # Try (dll, folder) pairs so the new layout wins when available.
+        roots = list(dict.fromkeys([
+            str(nemu_folder),
+            os.path.abspath(os.path.join(nemu_folder, '..')),
+            os.path.abspath(os.path.join(nemu_folder, '../..')),
+        ]))
+        candidates = []
+        for root in roots:
+            candidates.append((
+                os.path.abspath(os.path.join(root, './nx_main/sdk/external_renderer_ipc.dll')),
+                root,
+            ))
+        candidates += [
             # MuMuPlayer12
-            os.path.abspath(os.path.join(nemu_folder, './shell/sdk/external_renderer_ipc.dll')),
+            (os.path.abspath(os.path.join(nemu_folder, './shell/sdk/external_renderer_ipc.dll')), nemu_folder),
             # MuMuPlayer12 5.0
-            os.path.abspath(os.path.join(nemu_folder, './nx_device/12.0/shell/sdk/external_renderer_ipc.dll')),
+            (os.path.abspath(os.path.join(nemu_folder, './nx_device/12.0/shell/sdk/external_renderer_ipc.dll')), nemu_folder),
             # MuMuPlayer15
-            os.path.abspath(os.path.join(nemu_folder, './nx_device/15.0/shell/sdk/external_renderer_ipc.dll')),
+            (os.path.abspath(os.path.join(nemu_folder, './nx_device/15.0/shell/sdk/external_renderer_ipc.dll')), nemu_folder),
         ]
         self.lib = None
-        for ipc_dll in list_dll:
+        ipc_dll = None
+        connect_folder = nemu_folder
+        for ipc_dll, connect_folder in candidates:
             if not os.path.exists(ipc_dll):
                 continue
             try:
@@ -233,11 +259,12 @@ class NemuIpcImpl:
             # not found
             raise NemuIpcIncompatible(
                 f'NemuIpc requires MuMu12 version >= 3.8.13, please check your version. '
-                f'None of the following path exists: {list_dll}')
+                f'None of the following path exists: {[c[0] for c in candidates]}')
         # success
+        self.nemu_folder = connect_folder
         logger.info(
             f'NemuIpcImpl init, '
-            f'nemu_folder={nemu_folder}, '
+            f'nemu_folder={self.nemu_folder}, '
             f'ipc_dll={ipc_dll}, '
             f'instance_id={instance_id}, '
             f'display_id={display_id}'

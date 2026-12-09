@@ -35,6 +35,8 @@ class RealmRaidAssets:
 	O_FROG_9 = RuleOcr(roi=(825,440,33,33), area=(825,440,33,33), mode="Digit", method="Default", keyword="", name="frog_9")
 	# text 
 	O_TEXT = RuleOcr(roi=(1143,13,80,39), area=(0,0,100,100), mode="Single", method="Default", keyword="", name="text")
+	# 左下角 攻破记录（当前这一页已攻破的数量，0-9）
+	O_RECORD = RuleOcr(roi=(210,600,50,36), area=(0,0,100,100), mode="Digit", method="Default", keyword="", name="record")
 
 
 	# Click Rule Assets
