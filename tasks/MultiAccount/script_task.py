@@ -12,6 +12,7 @@ from module.atom.ocr import RuleOcr
 from module.base.utils import load_module
 from module.exception import TaskEnd, RequestHumanTakeover
 from module.logger import logger
+from tasks.Component.Login.service import LoginService
 from tasks.Component.SwitchAccount.switch_account import SwitchAccount
 from tasks.GameUi.game_ui import GameUi
 from tasks.EvoZone.script_task import ScriptTask as EvoZoneTask
@@ -21,8 +22,9 @@ from tasks.MultiAccount.awakening_assist import (
     select_first_assist,
     verify_prepare_assist,
 )
+from tasks.MultiAccount.costume_auto import MultiAccountCostumeManager
 from tasks.Component.GeneralBattle.general_battle import BattleAction
-from tasks.GameUi.default_pages import page_battle, page_battle_result, page_main, page_reward
+from tasks.GameUi.default_pages import page_battle, page_battle_result, page_login, page_main, page_reward
 
 
 EXIT_CONFIRM_OCR = RuleOcr(roi=(680, 390, 160, 80), area=(680, 390, 160, 80),
@@ -31,9 +33,18 @@ EXIT_CONFIRM_OCR = RuleOcr(roi=(680, 390, 160, 80), area=(680, 390, 160, 80),
 
 TASK_LABELS = {
     'DailyTrifles': '每日琐事',
+    'ExperienceYoukai': '经验妖怪',
     'EvoZone': '觉醒副本',
     'Hunt': '狩猎战',
     'CollectiveMissions': '集体任务',
+}
+
+TASK_COSTUME_PROBES: dict[str, tuple[str, ...]] = {
+    'DailyTrifles': ('main', 'courtyard_affair'),
+    'ExperienceYoukai': ('main', 'shikigami', 'battle'),
+    'EvoZone': ('main', 'shikigami', 'battle'),
+    'Hunt': ('main', 'shikigami', 'battle'),
+    'CollectiveMissions': ('main',),
 }
 
 DAILY_TRIFLES_MODES = (
@@ -53,10 +64,53 @@ def _attempts_done(progress, account_key):
     return progress.awakening_attempts.get(account_key, progress.awakening_counts.get(account_key, 0))
 
 
+def _save_debug_screenshot(device, genre: str) -> None:
+    saver = getattr(device, 'save_screenshot', None)
+    if callable(saver):
+        saver(genre=genre, interval=0)
+
+
 class DailyAccountSwitch(SwitchAccount):
+    def __init__(self, config, device, to, frm=None, costume_manager: MultiAccountCostumeManager | None = None):
+        super().__init__(config, device, to, frm)
+        self.costume_manager = costume_manager
+
+    def switchAccount(self):
+        logger.info("start switchAccount %s-%s", self.to_account_info.character, self.to_account_info.svr)
+        cur_page = self.get_current_page()
+
+        if cur_page != page_login and cur_page != page_main and self.costume_manager is not None:
+            if self.costume_manager.detect_and_apply(self.device.image, ('main',), force=True):
+                cur_page = self.get_current_page()
+
+        if cur_page != page_login and cur_page != page_main:
+            self.goto_page(page_main)
+            cur_page = self.get_current_page()
+        if cur_page == page_main:
+            self.exitGame()
+
+        if not self.login(self.to_account_info):
+            return False
+        logger.info("%s login suc", self.to_account_info.character)
+
+        if self.costume_manager is not None:
+            self.costume_manager.reset_for_new_account()
+
+        login_handler = LoginService(config=self.config, device=self.device)
+        login_handler.set_specific_usr(self.to_account_info.svr)
+        if self.costume_manager is not None:
+            self.costume_manager.reapply_all()
+        login_handler.app_handle_login()
+
+        if self.costume_manager is not None:
+            image = self.screenshot()
+            self.costume_manager.detect_and_apply(image, ('main',), force=True)
+
+        return True
+
     def run_general_battle(self, *args, **kwargs):
         # 切号前无法证明遗留战斗属于哪个账号，不允许通用恢复自动准备或补记胜场。
-        self.device.save_screenshot(genre='daily_evo_recovery', interval=0)
+        _save_debug_screenshot(self.device, 'daily_evo_recovery')
         raise RequestHumanTakeover('多账号切号时发现遗留战斗或备战，角色未确认；已保存现场，请人工处理后重启')
 
 
@@ -126,7 +180,7 @@ class DailyEvoZoneTask(EvoZoneTask):
                 self.config.save()
                 logger.info(f'{reason}，已退出备战并完成本日觉醒')
                 raise TaskEnd('EvoZone')
-        self.device.save_screenshot(genre='daily_evo_exhausted_exit', interval=0)
+        _save_debug_screenshot(self.device, 'daily_evo_exhausted_exit')
         raise RequestHumanTakeover(f'{reason}，但未确认退出备战，请人工处理')
 
     def _account(self):
@@ -154,7 +208,7 @@ class DailyEvoZoneTask(EvoZoneTask):
 
     def _handle_result(self, context, config):
         if not getattr(self, '_defeat_saved', False) and self.appear(self.I_FALSE, threshold=0.8):
-            self.device.save_screenshot(genre='daily_evo_defeat', interval=0)
+            _save_debug_screenshot(self.device, 'daily_evo_defeat')
             self._defeat_saved = True
             logger.warning('觉醒战败画面已保存到 log/screenshots，按剩余挑战次数继续')
         return super()._handle_result(context, config)
@@ -163,10 +217,19 @@ class DailyEvoZoneTask(EvoZoneTask):
 class ScriptTask(GameUi):
     """Run the fixed daily queue for each configured account in order."""
 
-    DAILY_TASKS = ('DailyTrifles', 'EvoZone', 'Hunt', 'CollectiveMissions')
+    DAILY_TASKS = ('DailyTrifles', 'ExperienceYoukai', 'EvoZone', 'Hunt', 'CollectiveMissions')
 
     def run(self):
         self.retry_at = None
+        self._costume_manager = MultiAccountCostumeManager(self.config)
+        self._costume_manager.restore_original_from_progress()
+        self._costume_manager.backup_original_to_progress()
+        try:
+            self._run_multi_account()
+        finally:
+            self._costume_manager.restore_original_from_progress()
+
+    def _run_multi_account(self):
         self._restore_evo_settings()
         progress = self.config.multi_account.multi_account_config
         if progress.progress_date != date.today().isoformat():
@@ -236,6 +299,7 @@ class ScriptTask(GameUi):
                 self.config,
                 self.device,
                 account,
+                costume_manager=self._costume_manager,
             ).switchAccount():
                 logger.warning(
                     f'MultiAccount: switch failed for '
@@ -305,6 +369,7 @@ class ScriptTask(GameUi):
                 self.config,
                 self.device,
                 main_account,
+                costume_manager=self._costume_manager,
             ).switchAccount():
                 logger.warning('MultiAccount: failed to restore main account')
                 failed_accounts.append(main_account.character)
@@ -371,6 +436,8 @@ class ScriptTask(GameUi):
         )
         child = (DailyEvoZoneTask(self.config, self.device, account_key) if task_name == 'EvoZone'
                  else task_module.ScriptTask(config=self.config, device=self.device))
+        self._costume_manager.reapply_all()
+        self._costume_manager.attach_to_task(child, TASK_COSTUME_PROBES.get(task_name, ('main',)))
         if task_name == 'Hunt':
             child.con_time = self.config.hunt.hunt_time
             try:
