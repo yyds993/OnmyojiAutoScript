@@ -106,6 +106,9 @@ class ScriptTask(BaseExploration):
             self.quit_exp_main()
 
     def run_on_exp_entrance(self):
+        # 每次退出探索地图、回到章节入口时检查突破券，满券则切到突破任务。
+        # 原先只在探索大厅/入口的通用循环里检查，容易漏掉刚退出副本的这次机会。
+        self.activate_realm_raid(self._config.scrolls, self._config.exploration_config, pages.page_exp_entrance)
         self.collect_treasure_box()
         self.fire_monster_type = ''  # 入口处重置怪物类型
         self.need_exit = False

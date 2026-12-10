@@ -335,15 +335,37 @@ class BaseExploration(GameUi, GeneralBattle, GeneralRoom, GeneralInvite, Replace
         if not con_scrolls.scrolls_enable or current_page is None or \
                 current_page not in (pages.page_exploration, pages.page_exp_entrance):
             return
+        # 探索页右上角突破券数量最高为 30，OCR 偶尔会把 9/30 误读成 9/303。
+        # 分母接受 30 或 30x（303 等）；满券 30/30 是有效读数，应当切换。
+        # 达到阈值后重新截图复核两次一致，避免瞬时识别抖动。
         if current_page == pages.page_exp_entrance:
-            cu, res, total = self.O_REALM_RAID_NUMBER1.ocr_digit_counter(self.device.image)
+            ocr_list = [self.O_REALM_RAID_NUMBER1, self.O_REALM_RAID_NUMBER1_META]
         else:
-            cu, res, total = self.O_REALM_RAID_NUMBER.ocr_digit_counter(self.device.image)
-        if not 0 <= cu <= total == 30:
-            logger.warning(f'突破券 OCR 读数无效({cu}/{total})，有效范围为0至30张，忽略本次检测')
+            ocr_list = [self.O_REALM_RAID_NUMBER, self.O_REALM_RAID_NUMBER_META]
+
+        def read_scrolls():
+            readings = []
+            for ocr in ocr_list:
+                current, _, count = ocr.ocr_digit_counter(self.device.image)
+                readings.append(f'{current}/{count}')
+                # 分母可能是 30（满券 30/30），或 30x（9/30 被误读成 9/303）。
+                valid_count = count == 30 or 300 <= count <= 309
+                if 0 <= current <= 30 and valid_count:
+                    return current, readings
+            return -1, readings
+
+        cu, readings = read_scrolls()
+        if cu < 0:
+            logger.warning(f'突破券 OCR 读数无效({", ".join(readings)})，有效范围为0至30张，忽略本次检测')
             return
         # 判断突破票数量
         if cu < con_scrolls.scrolls_threshold:
+            return
+        # 达到阈值后重新截图复核，排除 OCR 瞬时抖动；两次读数一致才切换。
+        self.screenshot()
+        cu_recheck, readings_recheck = read_scrolls()
+        if cu_recheck != cu:
+            logger.warning(f'突破券读数不稳定({cu} -> {cu_recheck}, {"/".join(readings_recheck)})，忽略本次检测')
             return
         # 关闭加成
         if con.buff_gold_50_click or con.buff_gold_100_click or con.buff_exp_50_click or con.buff_exp_100_click:
