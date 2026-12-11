@@ -14,6 +14,43 @@ from module.logger import logger
 from module.base.utils import is_approx_rectangle
 
 
+# 桌面客户端经 DPI 缩放重采样，相对模板截图环境（模拟器原生 1280x720）存在约 1px
+# 的横向相位差；仓库里约 1/3 的模板 roi 与模板等宽，matchTemplate 结果只剩 1 列、
+# 无法平移补偿。桌面模式统一把搜索 roi 外扩 2px 吸收此相位差；模拟器模式保持 0。
+# desktop_device._init_desktop() 在桌面模式下调用 set_roi_match_padding 打开它。
+DESKTOP_ROI_MATCH_PAD = 2
+_roi_match_padding = 0
+
+
+def set_roi_match_padding(padding: int) -> None:
+    """设置 ROI 匹配的外扩像素数（0 表示不外扩，模拟器模式默认）。"""
+    global _roi_match_padding
+    _roi_match_padding = max(0, int(padding))
+
+
+def get_roi_match_padding() -> int:
+    """返回当前 ROI 匹配外扩像素数。"""
+    return _roi_match_padding
+
+
+def expand_roi_back(roi, padding: int | None = None) -> list[int]:
+    """按 padding 外扩搜索 roi_back，返回新的 [x, y, w, h]，不改动原对象。
+
+    左/上边界最多外扩到 0（避免负索引），右/下边界向外扩 padding。
+    外扩后的 roi_back 交给图像服务裁剪，服务端按 roi_back 左上角换算出的
+    roi_front 仍是原图绝对坐标，故匹配结果坐标无需额外补偿。
+    """
+    x, y, w, h = [int(v) for v in roi]
+    pad = _roi_match_padding if padding is None else max(0, int(padding))
+    if pad <= 0:
+        return [x, y, w, h]
+    nx = max(0, x - pad)
+    ny = max(0, y - pad)
+    right = x + w + pad
+    bottom = y + h + pad
+    return [nx, ny, right - nx, bottom - ny]
+
+
 class RuleImage:
     debug_mode: bool = False
     METHOD_TEMPLATE_MATCH = "Template matching"
@@ -188,7 +225,8 @@ class RuleImage:
             "method": self.method,
             "threshold": float(self.threshold),
             "roi_front": list(self.roi_front),
-            "roi_back": list(self.roi_back),
+            # 桌面模式外扩搜索 roi 吸收 DPI 相位差；模拟器模式 padding=0 原样下发
+            "roi_back": expand_roi_back(self.roi_back),
             "scale_range": scale_range,
             "scale_step": float(self.scale_step),
             "grayscale": bool(getattr(self, 'grayscale', False)),
@@ -311,7 +349,7 @@ class RuleImage:
             image=image,
             frame_id=frame_id,
             threshold=threshold,
-            roi=self.roi_back,
+            roi=expand_roi_back(self.roi_back),
         )
         return [tuple(item) for item in result.get("matches", [])]
 
@@ -331,7 +369,7 @@ class RuleImage:
             image=image,
             frame_id=frame_id,
             threshold=threshold,
-            roi=self.roi_back,
+            roi=expand_roi_back(self.roi_back),
             nms_threshold=nms_threshold,
         )
         return [tuple(item) for item in result.get("matches", [])]
